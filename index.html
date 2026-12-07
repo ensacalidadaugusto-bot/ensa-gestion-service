@@ -272,6 +272,23 @@ a{color:var(--acento)}
    sigue ganando igual si uno de los módulos de adentro es el activo. */
 .grupo-menu .tab{background:transparent}
 .grupo-menu .tab:hover{background:rgba(255,255,255,.09)}
+/* ... pero con la barra ARRIBA, ese "más específico" de más arriba sólo
+   existía para la barra a la izquierda (.barra:not(.arriba) .tab.on,
+   cuatro clases) -- acá, .tab.on (línea 202, dos clases) empataba en
+   especificidad con .grupo-menu .tab de acá arriba (dos clases también)
+   y perdía, por ir declarada antes en la hoja de estilos: el módulo
+   activo, adentro de "Gestión", se quedaba sin ningún resaltado propio.
+   En modo oscuro no se notaba (el texto ya sale claro de por sí, igual
+   que el de al lado), pero en modo claro el texto del activo (--texto,
+   oscuro) quedaba así sobre el fondo oscuro de la barra, prácticamente
+   invisible -- exactamente lo que reportó Augusto (20/11/2026): "Cuando
+   esta la barra en superior y selecciono alguno de los submodulos en el
+   modo claro no se ve lo seleccionado. Cuando esta vertical sobre el
+   costado si se ve". Se repite acá la misma pastilla que ya usa un
+   módulo activo SUELTO de la franja de arriba (.tab.on, línea 202), con
+   la misma especificidad de cuatro clases que ya tiene su par de la
+   barra vertical, para que gane siempre, esté o no adentro de un grupo. */
+.barra.arriba .tab.on{background:var(--papel);color:var(--texto);font-weight:600}
 /* "Módulos": título chico arriba de la lista, como el "Quicklinks" de la
    referencia -- separa de un vistazo el encabezado (el logo) del resto.
    Sólo con la barra a la izquierda: arriba ya separa la marca de la
@@ -1068,6 +1085,12 @@ table.grilla.prod tr.comentario-prod td{font-size:10.5px;color:var(--suave);
 .semanas-prod .sem .dato{font-size:12.5px;margin:1px 0}
 /* el corte entre una semana y la siguiente: un respiro, sin rótulo */
 table.grilla.prod tr.nueva-semana td{border-top:2px solid var(--borde);padding-top:11px}
+/* Fila marcada con la "X" (no se paga ni cuenta, sql/63_excluir_fila_
+   productividad.sql): atenuada entera, y tachada en las columnas de
+   texto (las dos últimas, con el minuto y el pago, ya quedan disabled
+   y en $0/el minuto real -- tacharlas de más sería confuso). */
+table.grilla.prod tr.fila-excluida td{opacity:.55}
+table.grilla.prod tr.fila-excluida td:nth-child(-n+9){text-decoration:line-through}
 table.grilla.prod tfoot tr.subtotal td{position:sticky;bottom:0;background:var(--th);
   border-top:2px solid var(--borde);padding:7px}
 /* anchos: el técnico necesita lugar porque suelen ir dos nombres */
@@ -8328,7 +8351,7 @@ function EncuestasPostventa() {
       if (anio && d.slice(0, 4) !== anio) return false;
       if (mes && d.slice(5, 7) !== mes) return false;
       if (tecnico && !(t.tecnicos || '').includes(tecnico)) return false;
-      return !f || sinAcentos([t.n_llamada, t.cliente_nombre, t.n_serie, t.modelo,
+      return !f || sinAcentos([t.n_llamada, t.cliente_nombre, t.cliente_telefono, t.n_serie, t.modelo,
         ciudadDe(t), provinciaDe(t), t.tipo_pedido, t.tipo_servicio,
         t.tecnicos].join(' ')).includes(f);
     });
@@ -8373,6 +8396,7 @@ function EncuestasPostventa() {
     { rot: 'Serie', val: t => t.n_serie },
     { rot: 'Modelo', val: t => t.modelo },
     { rot: 'Cliente', val: t => t.cliente_nombre },
+    { rot: 'Teléfono', val: t => t.cliente_telefono },
     { rot: 'Ciudad y provincia', val: t => ubicacion(t) },
     { rot: 'Servicio', val: t => t.tipo_servicio },
     { rot: 'Estado', val: t => t.estado },
@@ -8462,6 +8486,7 @@ function EncuestasPostventa() {
           <${Th} campo="n_serie" rot="Serie" orden=${orden} setOrden=${setOrden} />
           <${Th} campo="modelo" rot="Modelo" orden=${orden} setOrden=${setOrden} />
           <${Th} campo="cliente_nombre" rot="Cliente" orden=${orden} setOrden=${setOrden} ancho=${200} />
+          <${Th} campo="cliente_telefono" rot="Teléfono" orden=${orden} setOrden=${setOrden} ancho=${120} />
           <${Th} campo="cliente_ciudad" rot="Ciudad y provincia" orden=${orden} setOrden=${setOrden} ancho=${170} />
           <${Th} campo="tipo_servicio" rot="Servicio" orden=${orden} setOrden=${setOrden} />
           <${Th} campo="estado" rot="Estado" orden=${orden} setOrden=${setOrden} />
@@ -8478,6 +8503,7 @@ function EncuestasPostventa() {
             <td>${t.n_serie || ''}</td>
             <td>${t.modelo || ''}</td>
             <td title=${t.cliente_nombre}>${t.cliente_nombre || ''}</td>
+            <td>${t.cliente_telefono || ''}</td>
             <td title=${ubicacion(t)}>${ubicacion(t)}</td>
             <td>${t.tipo_servicio || ''}</td>
             <td><${Et} txt=${t.estado} mapa=${COLOR_ESTADO} /></td>
@@ -8566,6 +8592,7 @@ function EncuestasInstalaciones() {
       const cli = s.clientes.find(c => c.id === eq.cliente_id);
       return { ...eq,
         cliente_nombre: (cli && cli.nombre) || '',
+        cliente_telefono: (cli && cli.telefono) || '',
         ciudad: eq.ciudad || (cli && cli.ciudad) || '',
         provincia: eq.provincia || (cli && cli.provincia) || '',
         inst: instalacionPorCodigo.get(normCodigo(eq.n_serie)) || null };
@@ -8584,7 +8611,7 @@ function EncuestasInstalaciones() {
       const d = String(eq.fecha_instalacion || '');
       if (anio && d.slice(0, 4) !== anio) return false;
       if (mes && d.slice(5, 7) !== mes) return false;
-      return !f || sinAcentos([eq.n_serie, eq.modelo, eq.cliente_nombre,
+      return !f || sinAcentos([eq.n_serie, eq.modelo, eq.cliente_nombre, eq.cliente_telefono,
         eq.ciudad, eq.provincia].join(' ')).includes(f);
     });
   }, [instalados, busca, anio, mes]);
@@ -8637,6 +8664,7 @@ function EncuestasInstalaciones() {
     { rot: 'Serie', val: eq => eq.n_serie },
     { rot: 'Modelo', val: eq => eq.modelo },
     { rot: 'Cliente', val: eq => eq.cliente_nombre },
+    { rot: 'Teléfono', val: eq => eq.cliente_telefono },
     { rot: 'Ciudad y provincia', val: eq => [eq.ciudad, eq.provincia].filter(x => x && String(x).trim()).join(', ') },
     { rot: 'Fecha de instalación', val: eq => fecha(eq.fecha_instalacion, 1) },
     { rot: 'Obs. área instalaciones', val: eq => eq.inst && eq.inst.obs_instalaciones },
@@ -8720,6 +8748,7 @@ function EncuestasInstalaciones() {
           <${Th} campo="n_serie" rot="Serie" orden=${orden} setOrden=${setOrden} clase="congelada" ancho=${110} />
           <${Th} campo="modelo" rot="Modelo" orden=${orden} setOrden=${setOrden} />
           <${Th} campo="cliente_nombre" rot="Cliente" orden=${orden} setOrden=${setOrden} ancho=${200} />
+          <${Th} campo="cliente_telefono" rot="Teléfono" orden=${orden} setOrden=${setOrden} ancho=${120} />
           <${Th} campo="ciudad" rot="Ciudad y provincia" orden=${orden} setOrden=${setOrden} ancho=${170} />
           <${Th} campo="fecha_instalacion" rot="Fecha de instalación" orden=${orden} setOrden=${setOrden} />
           <th style="min-width:90px">Observaciones</th>
@@ -8731,6 +8760,7 @@ function EncuestasInstalaciones() {
             <td class="congelada"><b>${eq.n_serie || '#' + eq.id}</b></td>
             <td>${eq.modelo || ''}</td>
             <td title=${eq.cliente_nombre}>${eq.cliente_nombre || ''}</td>
+            <td>${eq.cliente_telefono || ''}</td>
             <td title=${[eq.ciudad, eq.provincia].filter(Boolean).join(', ')}>${[eq.ciudad, eq.provincia].filter(Boolean).join(', ')}</td>
             <td>${fecha(eq.fecha_instalacion)}</td>
             <td>
@@ -9015,11 +9045,47 @@ function Productividad() {
   const delMes = useMemo(() => s.trabajos.filter(t =>
     t.estado === 'CUMPLIDO' && periodoDe(t) === periodo), [s.trabajos, periodo]);
 
+  /* A pedido de Augusto (07/12/2026): "haceme como un minimo indicador que
+     me diga que tecnicos realizaron trabajos en el mes seleccionado y
+     cuantos hizo c/u". Es un panorama de TODO el equipo, aparte del
+     técnico que se esté mirando en la planilla de abajo: cuenta, para
+     cada técnico, en cuántos trabajos cumplidos del mes aparece asignado
+     (un trabajo con más de un técnico cuenta para cada uno de ellos, no
+     se reparte). No filtra por "excluido" (la "✕" de cada fila, ver
+     "Excluir un trabajo de Productividad"): esto es un conteo de trabajos
+     realmente hechos, no de lo que se termina pagando. */
+  const resumenTecnicos = useMemo(() => {
+    const m = new Map();
+    for (const t of delMes) for (const id of (t.tecnico_ids || []))
+      m.set(String(id), (m.get(String(id)) || 0) + 1);
+    return [...m.entries()]
+      .map(([id, n]) => ({ id, n,
+        nombre: (s.tecnicos.find(x => String(x.id) === id) || {}).nombre || `Técnico #${id}` }))
+      .sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre, 'es'));
+  }, [delMes, s.tecnicos]);
+
   /* en qué categoría cae cada tipo de pedido */
   const catDe = useCallback(tipo => {
     const c = (datos?.categorias || []).find(x => x.tipo_pedido === tipo);
     return c ? c.categoria : 'sin_pago';
   }, [datos]);
+
+  /* A pedido de Augusto (07/12/2026): "permitime sacar un trabajo con una
+     X al costado si considero que no se debe pagar o considerar" -- un
+     trabajo marcado así no entra en el SUBTOTAL SERVICE (el pago se fuerza
+     a $0) NI en el conteo de services de la semana que define el tramo de
+     los demás trabajos de esos mismos días (columna nueva,
+     productividad_items.excluido -- sql/63_excluir_fila_productividad.sql).
+     Se arma acá el conjunto de pares trabajo|técnico marcados así en el
+     período que se está mirando, para que semanaDelTecnico() los salte
+     igual que si el trabajo no hubiera pasado por acá. Como los items sólo
+     se traen del período que se está mirando (traerProductividad), esto no
+     alcanza a un trabajo de otro mes marcado así cuya semana cruce el
+     límite del mes -- mismo alcance que ya tienen los minutos/pago "a
+     mano", que tampoco se ven reflejados fuera de su propio mes. */
+  const excluidosSet = useMemo(() => new Set((datos?.items || [])
+    .filter(x => x.excluido)
+    .map(x => String(x.trabajo_id) + '|' + String(x.tecnico_id))), [datos]);
 
   /* Se numeran los services de cada semana, por técnico: el primero de la
      semana es el 1, el segundo el 2, y así. Ese número es el que da el tramo
@@ -9045,6 +9111,7 @@ function Productividad() {
     for (const sv of services) {
       const k = lunesDe(sv.d);
       for (const id of sv.ids) {
+        if (excluidosSet.has(String(sv.id) + '|' + String(id))) continue;
         const clave = String(id) + '|' + k;
         const n = (total.get(clave) || 0) + 1;
         total.set(clave, n);
@@ -9054,7 +9121,7 @@ function Productividad() {
       }
     }
     return { total, numero, dias };
-  }, [s.trabajos, catDe]);
+  }, [s.trabajos, catDe, excluidosSet]);
 
 
   /* el técnico elegido: por defecto, el que más trabajos tenga ese mes */
@@ -9142,13 +9209,15 @@ function Productividad() {
       const porMinuto = categoria !== 'service' && categoria !== 'sin_pago';
       const bruto = porMinuto ? Math.round(minutos * valorMinuto) : tope;
       const sugerido = porMinuto ? Math.min(bruto, tope) : tope;
+      const excluido = !!(it && it.excluido);
       return {
         t, categoria, sugerido, tope, bruto, porMinuto, conTope: porMinuto && bruto > tope,
         lunes, nSem, orden, tramo,
         minutos, minutosAuto,
-        pago: it && it.pago !== null && it.pago !== undefined ? Number(it.pago) : sugerido,
+        pago: excluido ? 0 : (it && it.pago !== null && it.pago !== undefined ? Number(it.pago) : sugerido),
         pagoAmano: !!(it && it.pago !== null && it.pago !== undefined),
         minutosAmano: !!(it && it.minutos !== null && it.minutos !== undefined),
+        excluido,
       };
     }), [delMes, tecActual, itemDe, catDe, valorDe, valorMinuto, servicesDeLaSemana,
          numeroEnLaSemana, hoy]);
@@ -9179,7 +9248,7 @@ function Productividad() {
   }, [filas]);
 
   const subtotal = filas.reduce((a, f) => a + (Number(f.pago) || 0), 0);
-  const totalMinutos = filas.reduce((a, f) => a + (Number(f.minutos) || 0), 0);
+  const totalMinutos = filas.reduce((a, f) => a + (f.excluido ? 0 : (Number(f.minutos) || 0)), 0);
   const texto = (datos?.textos || []).find(x => String(x.tecnico_id) === String(tecActual))
     || { semana_planta: '', bono_garantias: '' };
 
@@ -9187,7 +9256,8 @@ function Productividad() {
   async function guardarItem(trabajoId, campos) {
     const previo = itemDe(trabajoId) || {};
     const fila = { periodo, trabajo_id: trabajoId, tecnico_id: tecActual,
-      minutos: previo.minutos ?? null, pago: previo.pago ?? null, ...campos };
+      minutos: previo.minutos ?? null, pago: previo.pago ?? null,
+      excluido: previo.excluido ?? false, ...campos };
     const { error: e } = await cliente().from('productividad_items')
       .upsert(fila, { onConflict: 'periodo,trabajo_id,tecnico_id' });
     if (e) return toast('No se pudo guardar: ' + e.message, 'error');
@@ -9239,6 +9309,20 @@ function Productividad() {
     toast('La fila vuelve a tomar el valor del cuadro');
   }
 
+  /* A pedido de Augusto (07/12/2026): "permitime sacar un trabajo con una
+     X al costado si considero que no se debe pagar o considerar". Marca o
+     desmarca la fila sólo para el técnico que se está mirando -- un mismo
+     trabajo con más de un técnico asignado se puede excluir para uno y
+     dejar como corresponde para el otro, igual que ya pasa con los
+     minutos y el pago "a mano". Mientras está marcada: el pago queda en
+     $0 y el trabajo deja de contar para el conteo de services de la
+     semana que define el tramo de los demás trabajos de esos mismos días
+     -- no sólo "no se paga": tampoco "cuenta" para nadie más esa semana. */
+  async function toggleExcluido(trabajoId) {
+    const previo = itemDe(trabajoId);
+    await guardarItem(trabajoId, { excluido: !(previo && previo.excluido) });
+  }
+
   const MESES_OPC = MESES.map((m, i) => ({ v: String(i + 1).padStart(2, '0'),
     r: m[0].toUpperCase() + m.slice(1) }));
   const anio = periodo.slice(0, 4), mes = periodo.slice(5, 7);
@@ -9258,6 +9342,7 @@ function Productividad() {
     ['Técnico', f => f.t.tecnicos || ''],
     ['Tiempos MO [Min]', f => f.minutos || 0],
     ['Pago', f => Number(f.pago) || 0],
+    ['Excluida (no se paga ni cuenta)', f => f.excluido ? 'SI' : 'NO'],
     ['Semana (lunes)', f => fecha(f.lunes, 1)],
     ['Services de esa semana', f => f.nSem],
     ['N° dentro de la semana', f => f.orden],
@@ -9339,12 +9424,23 @@ function Productividad() {
         </div>
       </div>
       ${error && html`<div class="panel-cuerpo"><div class="aviso error">${error}</div></div>`}
+      <div class="panel-cuerpo" style="padding:4px 12px 2px">
+        <div class="mini" style="margin-bottom:5px">Técnicos con trabajos cumplidos en
+          ${nombreMes} de ${anio}${resumenTecnicos.length ? ` (${resumenTecnicos.length})` : ''}:</div>
+        <div class="fila" style="flex-wrap:wrap;gap:6px">
+          ${resumenTecnicos.map(r => html`<span key=${r.id} class="et gris">${r.nombre}: <b>${r.n}</b></span>`)}
+          ${!resumenTecnicos.length && html`<span class="mini">Ningún técnico tiene trabajos cumplidos
+            este mes todavía.</span>`}
+        </div>
+      </div>
       <div class="panel-cuerpo" style="padding:4px 12px">
         <${Resumen} items=${[
           ['trabajos en la planilla', filas.length],
           ['semanas', semanas.length],
           ['minutos', totalMinutos.toLocaleString('es-AR')],
           ['subtotal', plata(subtotal)],
+          ...(filas.some(f => f.excluido)
+            ? [['excluidas (✕)', filas.filter(f => f.excluido).length]] : []),
         ]} />
         <div class="mini">Entran todos los trabajos del mes con estado <b>Cumplido</b>, estén o
           no cerrados por facturación: un service ya hecho suma para la productividad del técnico
@@ -9396,8 +9492,9 @@ function Productividad() {
         </tr></thead>
         <tbody>
           ${filas.map((f, i) => html`<tr key=${f.t.id}
-            class=${i > 0 && filas[i - 1].lunes !== f.lunes ? 'nueva-semana' : ''}>
-            <td><b>${f.t.n_llamada || '#' + f.t.id}</b></td>
+            class=${(i > 0 && filas[i - 1].lunes !== f.lunes ? 'nueva-semana ' : '') + (f.excluido ? 'fila-excluida' : '')}>
+            <td>${f.excluido && html`<span class="et alarma" style="margin-right:5px;padding:1px 6px"
+                title="No se paga ni cuenta para el tramo de la semana">✕</span>`}<b>${f.t.n_llamada || '#' + f.t.id}</b></td>
             <td>${f.t.tipo_pedido}</td>
             <td class="der">${fecha(f.t.fecha_instalacion)}</td>
             <td>${f.t.cliente_nombre}</td>
@@ -9407,22 +9504,28 @@ function Productividad() {
             <td class="der">${fecha(f.t.fecha_visita)}</td>
             <td>${f.t.tecnicos}</td>
             <td class="num p-min">
-              <input type="number" step="1" value=${f.minutos} disabled=${!editable}
-                title=${f.minutosAmano ? 'Corregido a mano' : `Sale de ${f.t.horas_mo || 0} h de mano de obra`}
-                class=${'celda' + (f.minutosAmano ? ' amano' : '')}
+              <input type="number" step="1" value=${f.minutos} disabled=${!editable || f.excluido}
+                title=${f.excluido ? 'Esta fila está excluida: no se paga ni cuenta para la semana.'
+                  : (f.minutosAmano ? 'Corregido a mano' : `Sale de ${f.t.horas_mo || 0} h de mano de obra`)}
+                class=${'celda' + (f.minutosAmano && !f.excluido ? ' amano' : '')}
                 onChange=${e => guardarItem(f.t.id, { minutos: e.target.value === ''
                   ? null : Number(e.target.value) })} />
               <span class="solo-impresion">${(f.minutos || 0).toLocaleString('es-AR')}</span></td>
             <td class="num">
-              <input type="text" inputMode="numeric" value=${plata(f.pago)} disabled=${!editable}
-                title=${f.pagoAmano ? `Corregido a mano. El cálculo daba ${plata(f.sugerido)}`
-                  : explicarPago(f, valorMinuto)}
-                class=${'celda' + (f.pagoAmano ? ' amano' : '')}
+              <input type="text" inputMode="numeric" value=${plata(f.pago)} disabled=${!editable || f.excluido}
+                title=${f.excluido ? 'Esta fila está excluida: no se paga ni cuenta para la semana.'
+                  : (f.pagoAmano ? `Corregido a mano. El cálculo daba ${plata(f.sugerido)}`
+                    : explicarPago(f, valorMinuto))}
+                class=${'celda' + (f.pagoAmano && !f.excluido ? ' amano' : '')}
                 onChange=${e => guardarItem(f.t.id, { pago: soloNumero(e.target.value) })} />
-              ${editable && (f.pagoAmano || f.minutosAmano) && html`<button class="btn sec chico volver no-imprimir"
+              ${editable && !f.excluido && (f.pagoAmano || f.minutosAmano) && html`<button class="btn sec chico volver no-imprimir"
                 title=${`Corregido a mano. Volver al valor calculado (${plata(f.sugerido)}).`}
                 onClick=${() => volverAlCuadro(f.t.id)}>↺</button>`}
-              <span class="solo-impresion">${plata(f.pago)}</span></td>
+              ${editable && html`<button class=${'btn chico no-imprimir ' + (f.excluido ? 'peligro' : 'sec')}
+                title=${f.excluido ? 'Esta fila no se paga ni cuenta para el tramo de la semana. Hacé clic para volver a incluirla.'
+                  : 'Sacar esta fila: no se paga ni cuenta para el tramo de la semana (por ejemplo, un trabajo que no corresponde liquidar)'}
+                onClick=${() => toggleExcluido(f.t.id)}>${f.excluido ? '↺ Incluir' : '✕'}</button>`}
+              <span class="solo-impresion">${plata(f.pago)}${f.excluido ? ' (EXCLUIDA)' : ''}</span></td>
           </tr>`)}
         </tbody>
         <tfoot>
