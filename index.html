@@ -2228,6 +2228,21 @@ async function cargarDatosConsulta() {
 function opciones(tipo) {
   return S.catalogos.filter(c => c.tipo === tipo && c.activo).map(c => c.valor);
 }
+/* Puerta de aluminio por defecto, a pedido de Augusto (21/12/2026): "todos
+   los equipos de Agosto de 2025 en adelante son con puerta de aluminio...
+   por defecto, marcalos como puerta de aluminio" -- con una opción para
+   tildarlo si fuera de hierro (la excepción). Para un equipo instalado
+   desde esa fecha en adelante, la ficha deja de mostrar el desplegable
+   libre de "Puerta" y muestra en cambio un casillero simple "Puerta de
+   hierro" (destildado = aluminio, el default). Para un equipo instalado
+   antes de esa fecha (o sin fecha todavía) no se asume nada: se sigue
+   viendo el desplegable de siempre, sin tocar lo que ya tenía cargado.
+   sql/64_puerta_aluminio_default.sql hace el mismo corte puertas adentro
+   de la base, una sola vez, para lo que ya estaba cargado. */
+const FECHA_PUERTA_ALUMINIO = '2025-08-01';
+function usaPuertaSimplificada(fechaInstalacion) {
+  return !!fechaInstalacion && fechaInstalacion >= FECHA_PUERTA_ALUMINIO;
+}
 function detalleCat(tipo, valor) {
   const c = S.catalogos.find(x => x.tipo === tipo && x.valor === valor);
   return c ? c.detalle : null;
@@ -5668,6 +5683,12 @@ function NuevoEquipo({ inicial, clienteId, alCerrar, alCrear }) {
   const serie = (b.n_serie || '').trim();
   const repetido = S.equipos.find(e => sinAcentos(e.n_serie) === sinAcentos(serie));
   const cli = s.clientes.find(x => String(x.id) === String(b.cliente_id));
+  const puertaSimplificada = usaPuertaSimplificada(b.fecha_instalacion);
+  /* Mismo default que en EditarEquipo: desde agosto 2025, aluminio salvo
+     que se tilde "de hierro" (ver usaPuertaSimplificada). */
+  useEffect(() => {
+    if (puertaSimplificada && !b.puerta) c('puerta', 'Aluminio');
+  }, [puertaSimplificada]);
 
   /* Al elegir el cliente se completa la dirección del equipo SÓLO si todavía
      está vacía: es un punto de partida para no volver a tipear cuando es el
@@ -5728,8 +5749,14 @@ function NuevoEquipo({ inicial, clienteId, alCerrar, alCrear }) {
     <div class="rejilla">
       <${Sel} rot="Motorización" valor=${b.motorizacion} opts=${opciones('motorizacion')}
         alCambiar=${v => c('motorizacion', v)} />
-      <${Sel} rot="Puerta" valor=${b.puerta} opts=${opciones('puerta')}
-        alCambiar=${v => c('puerta', v)} />
+      ${puertaSimplificada
+        ? html`<div class="campo"><span>Puerta</span>
+            <label class="fila mini" style="gap:6px;cursor:pointer;padding-top:6px">
+              <input type="checkbox" style="width:auto" checked=${b.puerta === 'Hierro'}
+                onChange=${e => c('puerta', e.target.checked ? 'Hierro' : 'Aluminio')} /> De hierro
+              <span class="mini" style="opacity:.7">(si no, aluminio)</span></label></div>`
+        : html`<${Sel} rot="Puerta" valor=${b.puerta} opts=${opciones('puerta')}
+            alCambiar=${v => c('puerta', v)} />`}
     </div>
     <${Txt} rot="Fecha de instalación" tipo="date" valor=${b.fecha_instalacion}
       alCambiar=${v => c('fecha_instalacion', v)} />
@@ -14495,6 +14522,14 @@ function EditarEquipo({ e, alCerrar, alAbrirTrabajo }) {
   const [verHistorial, setVerHistorial] = useState(false);
   const editable = puedeMaestros();
   const set2 = (k, v) => setB(x => ({ ...x, [k]: v }));
+  const puertaSimplificada = usaPuertaSimplificada(b.fecha_instalacion);
+  /* Si entra en el régimen "desde agosto 2025" y todavía no tiene puerta
+     cargada, se completa sola en "Aluminio" (ver usaPuertaSimplificada) --
+     reacciona también si la fecha se carga o se cambia en esta misma
+     ficha, no sólo al abrirla. */
+  useEffect(() => {
+    if (puertaSimplificada && !b.puerta) set2('puerta', 'Aluminio');
+  }, [puertaSimplificada]);
   const trabajos = s.trabajos.filter(t => t.equipo_id === e.id)
     .sort((x, y) => String(y.fecha_visita || '').localeCompare(String(x.fecha_visita || '')));
   const cli = s.clientes.find(c => c.id === b.cliente_id);
@@ -14554,7 +14589,13 @@ function EditarEquipo({ e, alCerrar, alAbrirTrabajo }) {
       <${Sel} rot="Modelo de elevador" valor=${b.modelo} opts=${opciones('modelo')} alCambiar=${v => set2('modelo', v)} disabled=${!editable} />
       <${Sel} rot="N° de paradas" valor=${b.n_paradas} opts=${opciones('n_paradas')} alCambiar=${v => set2('n_paradas', v)} disabled=${!editable} />
       <${Sel} rot="Motorización" valor=${b.motorizacion} opts=${opciones('motorizacion')} alCambiar=${v => set2('motorizacion', v)} disabled=${!editable} />
-      <${Sel} rot="Puerta" valor=${b.puerta} opts=${opciones('puerta')} alCambiar=${v => set2('puerta', v)} disabled=${!editable} />
+      ${puertaSimplificada
+        ? html`<div class="campo"><span>Puerta</span>
+            <label class="fila mini" style="gap:6px;cursor:pointer;padding-top:6px">
+              <input type="checkbox" style="width:auto" disabled=${!editable} checked=${b.puerta === 'Hierro'}
+                onChange=${e => set2('puerta', e.target.checked ? 'Hierro' : 'Aluminio')} /> De hierro
+              <span class="mini" style="opacity:.7">(si no, aluminio)</span></label></div>`
+        : html`<${Sel} rot="Puerta" valor=${b.puerta} opts=${opciones('puerta')} alCambiar=${v => set2('puerta', v)} disabled=${!editable} />`}
       <${Txt} rot="Fecha de instalación" tipo="date" valor=${b.fecha_instalacion} alCambiar=${v => set2('fecha_instalacion', v)} disabled=${!editable} />
     </div>
     <${Autocompletar} rot="Cliente" valor=${cli} lista=${s.clientes}
