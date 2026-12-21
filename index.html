@@ -971,6 +971,13 @@ table.calor .celda{display:flex;align-items:center;justify-content:center;min-wi
 .pend{padding:7px 10px;border-bottom:1px solid var(--borde-suave);display:flex;gap:8px;align-items:center}
 .pend:hover{background:var(--hover)}
 .pend .info{flex:1;min-width:0}
+/* Un trabajo pendiente (todavía sin semana/gira asignada) al que ya se le
+   cargó una fecha pensada -- mismo rojo y mismo criterio visual que
+   .parada-pendiente-gestion, para que salte a la vista en la lista de la
+   izquierda de Giras() mientras nadie lo agregó todavía a ninguna semana. */
+.pend.pend-con-fecha{background:var(--et-rojo);box-shadow:inset 4px 0 0 0 var(--et-rojo-t)}
+.pend.pend-con-fecha .info small, .pend.pend-con-fecha .info .mini{color:var(--et-rojo-t)}
+.pend-fecha-etq{font-weight:700;color:var(--et-rojo-t)!important}
 
 /* ---------- varios ---------- */
 .aviso{padding:9px 12px;border-radius:6px;margin-bottom:10px;font-size:12px;
@@ -6287,6 +6294,27 @@ function Giras() {
     return out;
   }, [gira]);
 
+  /* A pedido de Augusto (21/12/2026): "permitime agregar fecha de trabajo
+     sin que haya una semana asignada y que cuando se cree la semana de esa
+     fecha asignada que ya aparezca ese trabajo y lo advierta con un
+     cartel" -- un trabajo pendiente ya podía tener fecha_visita cargada
+     (campo de siempre en la propia ficha, ver EditarTrabajo), lo que
+     faltaba era: 1) poder cargarla directamente desde esta pantalla, sin
+     necesitar elegir una gira antes (ver "pend-fecha" en el listado de la
+     izquierda, más abajo), y 2) que al abrir una semana cuyo rango de
+     fechas contiene alguno de esos trabajos (todavía sin gira asignada),
+     se lo avise acá mismo en vez de quedar "escondido" en la lista de
+     pendientes de la izquierda hasta que alguien lo note a mano. No se
+     agrega solo: hace falta el "Agregar" del cartel para no pisarle a
+     Augusto la gestión del trabajo (orden dentro de la semana, técnico,
+     etc.) sin que él lo confirme. */
+  const pendientesEnEstaSemana = useMemo(() => {
+    if (!diasDeLaGira.length) return [];
+    return s.trabajos.filter(t => !t.gira_id && ASIGNABLES.includes(t.estado)
+      && t.fecha_visita && diasDeLaGira.includes(t.fecha_visita))
+      .sort((a, b) => String(a.fecha_visita).localeCompare(String(b.fecha_visita)));
+  }, [s.trabajos, diasDeLaGira]);
+
   async function agregar(t, dia) {
     const orden = paradas.length + 1;
     try {
@@ -6341,6 +6369,15 @@ function Giras() {
   async function moverDia(t, iso) {
     try { await guardarTrabajo(t.id, { fecha_visita: iso }); }
     catch (e) { toast('No se pudo mover: ' + e.message, 'error'); }
+  }
+  /** Carga (o borra) la fecha de un trabajo que todavía está pendiente,
+      SIN asignarlo a ninguna gira ni tocar su estado -- a diferencia de
+      agregar(), que sí lo hace. Sirve para anotar de entrada "esto hay
+      que hacerlo tal día" aunque todavía no exista la semana que lo va
+      a cubrir (ver pendientesEnEstaSemana, más arriba). */
+  async function fecharPendiente(t, iso) {
+    try { await guardarTrabajo(t.id, { fecha_visita: iso || null }); }
+    catch (e) { toast('No se pudo cargar la fecha: ' + e.message, 'error'); }
   }
   /** Asienta (o, si ya estaba elegida, quita) la gestión con el cliente de
       este trabajo. Clickear de nuevo la opción ya marcada la limpia, para
@@ -6496,13 +6533,17 @@ function Giras() {
             onInput=${e => setBusca(e.target.value)} />
         </div>
         <div class="pendientes">
-          ${pendientes.slice(0, 200).map(t => html`<div class="pend" key=${t.id}>
+          ${pendientes.slice(0, 200).map(t => html`<div class=${'pend' + (t.fecha_visita ? ' pend-con-fecha' : '')} key=${t.id}>
             <div class="info" onClick=${() => setFichaId(t.id)} style="cursor:pointer">
               <b>${t.cliente_nombre || '—'}</b>
               <div class="mini">${t.n_serie || ''} ${t.modelo || ''} · ${ciudadDe(t) || ''}, ${provinciaDe(t) || ''}</div>
               <div class="mini">${t.tipo_servicio || ''} · ${t.n_llamada || ''} ${t.obs_servicio ? '· ' + t.obs_servicio.slice(0, 70) : ''}</div>
+              ${t.fecha_visita && html`<div class="mini pend-fecha-etq">📅 fecha pensada: ${fecha(t.fecha_visita, 1)}</div>`}
             </div>
             <${Et} txt=${t.prioridad} mapa=${COLOR_PRIORIDAD} />
+            ${editable && html`<input type="date" style="width:130px" value=${t.fecha_visita || ''}
+              title="Fecha pensada para este trabajo, aunque todavía no tenga semana asignada"
+              onChange=${e => fecharPendiente(t, e.target.value)} />`}
             ${editable && giraId && html`<button class="btn chico"
               onClick=${() => setAsignando(t)}>Agregar</button>`}
           </div>`)}
@@ -6513,6 +6554,17 @@ function Giras() {
       <div class="panel">
         <div class="panel-cab"><h2>Hoja de ruta${gira ? ` — semana ${gira.n_semana || ''}` : ''}</h2>
           <span class="mini">${gira ? `${fecha(gira.fecha_desde, 1)} al ${fecha(gira.fecha_hasta, 1)}` : ''}</span></div>
+        ${!!pendientesEnEstaSemana.length && html`<div class="aviso alerta" style="margin:8px 10px 0">
+          <b>⚠ Hay ${pendientesEnEstaSemana.length} trabajo${pendientesEnEstaSemana.length > 1 ? 's' : ''} pendiente${pendientesEnEstaSemana.length > 1 ? 's' : ''}
+            con fecha dentro de esta semana, todavía sin agregar:</b>
+          ${pendientesEnEstaSemana.map(t => html`<div key=${t.id} class="fila"
+              style="justify-content:space-between;gap:8px;margin-top:6px">
+            <span>${t.cliente_nombre || '—'} — ${fecha(t.fecha_visita, 1)}
+              <span class="mini">(${t.n_serie || ''} · ${ciudadDe(t) || ''})</span></span>
+            ${editable && html`<button class="btn sec chico" onClick=${() => agregar(t, t.fecha_visita)}>
+              Agregar a esta semana</button>`}
+          </div>`)}
+        </div>`}
         <div class="panel-cuerpo">
           ${!paradas.length && html`<div class="vacio">Agregá trabajos desde la lista de la izquierda.</div>`}
           ${dias.map(([dia, lista]) => html`<div class="dia" key=${dia}>
