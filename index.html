@@ -12118,9 +12118,15 @@ function Tablero() {
      tabla "instalaciones" (el registro de instalaciones en sí, un evento
      por cada vez que se instaló o reinstaló un equipo -- no de
      equipos.fecha_instalacion, que guarda una sola fecha por equipo y se
-     pisa si se reinstaló); las garantías son los mismos trabajos que ya
-     cuenta "garantias" más abajo (tipo_pedido que empieza con
-     "Garantía"), sólo que mes a mes en vez de un único número del año. */
+     pisa si se reinstaló).
+     Corrección del 22/12/2026: "garantías" acá es sólo tipo_pedido =
+     "Garantía" exacto, igual que en "De qué se compone cada mes" --
+     Augusto aclaró que "Garantía" y "Garantía de Service" son dos cosas
+     distintas y que lo que pidió que aparezca acá son las "Garantía" a
+     secas, no las "de Service". (Antes se usaba el mismo criterio que
+     "Garantías sobre el total del año" más abajo, que agrupa ambas con
+     startsWith('Garantía') -- por eso noviembre daba 23 acá contra 19 en
+     el gráfico de arriba.) */
   const instalacionesDelAnio = useMemo(() => s.instalaciones.filter(r =>
     String(r.fecha_instalacion || '').slice(0, 4) === anio), [s.instalaciones, anio]);
 
@@ -12136,7 +12142,7 @@ function Tablero() {
   const garantiasPorMes = useMemo(() => {
     const arr = new Array(hastaMes).fill(0);
     delAnio.forEach(t => {
-      if (!(t.tipo_pedido || '').startsWith('Garantía')) return;
+      if (t.tipo_pedido !== 'Garantía') return;
       const mes = Number(String(t.fecha_visita).slice(5, 7));
       if (mes >= 1 && mes <= hastaMes) arr[mes - 1]++;
     });
