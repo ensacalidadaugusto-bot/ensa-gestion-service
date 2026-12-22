@@ -1465,6 +1465,7 @@ const S = {
   destacado: null, desdeCache: null, reconfigurar: false, irACobranza: null,
   sePuedeInstalar: false, instalada: false, instalarEnIOS: false, hayVersionNueva: false,
   verInstalarIOS: false, tema: 'auto', barraColapsada: false, barraPosicion: 'izquierda',
+  filtrosFijados: {},
 };
 const subs = new Set();
 function set(parcial) { Object.assign(S, parcial); subs.forEach(f => f()); }
@@ -1474,6 +1475,41 @@ function useS() {
   if (!ref.current) { ref.current = () => forzar(n => n + 1); subs.add(ref.current); }
   useEffect(() => () => subs.delete(ref.current), []);
   return S;
+}
+/* ---------------------------------------------------------------------
+   FILTROS FIJADOS EN LOS TABLEROS -- a pedido de Augusto (22/12/2026):
+   "en los tableros permitime agregar filtros fisicos que permitan dejar
+   estatizado un filtro y no que se aplique cada vez que paso". Cambiar
+   de módulo (o de pestaña adentro del mismo módulo) desmonta la pantalla
+   que se deja -- así está armado el menú, ver App() -- y con un
+   useState() común, un filtro guardado ahí se pierde en el momento en
+   que la pantalla se desmonta: hay que volver a elegirlo cada vez.
+   useFiltroFijado(clave, porDefecto) se usa exactamente igual que
+   useState() (mismo [valor, fijarValor], acepta un valor o una función
+   actualizadora), pero en vez de guardar el valor adentro del
+   componente lo guarda en S.filtrosFijados -- que vive en la aplicación
+   entera, no en la pantalla -- así que sobrevive a cambiar de pestaña y
+   volver. A propósito NO usa localStorage: eso lo haría sobrevivir
+   también a recargar la página o cerrar sesión, y Augusto pidió
+   puntualmente "mientras uso la app", no para siempre -- al recargar,
+   S vuelve a su valor inicial (filtrosFijados: {}) como cualquier otro
+   campo de S. restablecerFiltroFijado(clave) es el botón "Restablecer
+   filtros": saca la clave de S.filtrosFijados y el filtro vuelve a su
+   valor por defecto. */
+function useFiltroFijado(clave, porDefecto) {
+  const s = useS();
+  const hay = Object.prototype.hasOwnProperty.call(s.filtrosFijados, clave);
+  const valor = hay ? s.filtrosFijados[clave] : (typeof porDefecto === 'function' ? porDefecto() : porDefecto);
+  const fijar = actualizar => {
+    const nuevo = typeof actualizar === 'function' ? actualizar(valor) : actualizar;
+    set({ filtrosFijados: { ...S.filtrosFijados, [clave]: nuevo } });
+  };
+  return [valor, fijar];
+}
+function restablecerFiltroFijado(...claves) {
+  const resto = { ...S.filtrosFijados };
+  claves.forEach(c => delete resto[c]);
+  set({ filtrosFijados: resto });
 }
 let idToast = 0;
 function toast(texto, tipo = '') {
@@ -4195,7 +4231,7 @@ function filtrar(trabajos, f) {
 
 function Trabajos() {
   const s = useS();
-  const [f, setF] = useState(FILTRO_VACIO);
+  const [f, setF] = useFiltroFijado('trabajos.filtro', FILTRO_VACIO);
   const [orden, setOrden] = useState({ campo: 'fecha_visita', asc: false });
   const [tope, setTope] = useState(250);
   const [abierto, setAbierto] = useState(null);   // id del trabajo en ficha
@@ -10289,7 +10325,7 @@ function colorPrioridad(valor, min, max) {
 }
 
 function PlanSemanal({ filas, alAbrir, alNuevo }) {
-  const [f, setF] = useState(FILTRO_CONTROLES);
+  const [f, setF] = useFiltroFijado('controles.plan.filtro', FILTRO_CONTROLES);
   const [orden, setOrden] = useState({ campo: 'semana', asc: false });
   const [verLiberadosPorMes, setVerLiberadosPorMes] = useState(false);
   const caja = useRef(null);
@@ -10746,8 +10782,8 @@ const dec1 = v => (v === null || v === undefined ? '—'
 const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : '—');
 
 function TableroControles({ filas: todas, alAbrir }) {
-  const [corte, setCorte] = useState(CORTE_CONTROLES);
-  const [zona, setZona] = useState('');
+  const [corte, setCorte] = useFiltroFijado('controles.tablero.corte', CORTE_CONTROLES);
+  const [zona, setZona] = useFiltroFijado('controles.tablero.zona', '');
   /* La misma división por país que en la Planificación semanal: no hay
      fecha de instalación para separar el banco de pruebas entre Argentina
      y el resto, así que se separa por el país del código. "LATAM" agrupa
@@ -10828,8 +10864,12 @@ function TableroControles({ filas: todas, alAbrir }) {
         <${Sel} valor=${zona} opts=${['Argentina', 'LATAM']} vacio="Zona: todas"
           alCambiar=${v => setZona(v || '')} />
         <span class="mini">Cuenta los equipos con fecha de liberación, como el informe de Excel.${
-          zona ? ` Mostrando sólo ${zona}.` : ''}</span>
-        <button class="btn sec chico" style="margin-left:auto" onClick=${() => window.print()}>Imprimir</button>
+          zona ? ` Mostrando sólo ${zona}.` : ''} El corte y la zona quedan fijos aunque cambies de pestaña.</span>
+        <button class="btn sec chico" style="margin-left:auto" disabled=${corte === CORTE_CONTROLES && !zona}
+          title="Volver el corte y la zona a su valor por defecto"
+          onClick=${() => restablecerFiltroFijado('controles.tablero.corte', 'controles.tablero.zona')}>
+          ↺ Restablecer filtros</button>
+        <button class="btn sec chico" onClick=${() => window.print()}>Imprimir</button>
       </div>
     </div>
 
@@ -11530,6 +11570,76 @@ function ColumnasApiladas({ titulo, nota, meses, series, formato }) {
 }
 
 /* ---------------------------------------------------------------------
+   Barras + línea: dos métricas mensuales que NO se suman entre sí (a
+   diferencia de ColumnasApiladas, que arma "de qué se compone un total").
+   A pedido de Augusto (22/12/2026): "Agregame un grafico con el numero de
+   instalaciones por mes y que tenga en el mismo el numero de garantías
+   realizadas en ese mes" -- las barras llevan una métrica (instalaciones)
+   y la línea la otra (garantías), compartiendo el mismo eje y el mismo
+   eje de meses, para poder mirar las dos una al lado de la otra mes a
+   mes sin que una "tape" a la otra como pasaría apilándolas.
+   --------------------------------------------------------------------- */
+function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
+  const [encima, setEncima] = useState(null);
+  const fmt = formato || numAR;
+  const max = Math.max(1, ...barras.valores, ...linea.valores);
+  const W = 700, H = 210, izq = 30, der = 8, arriba = 10, abajo = 26;
+  const ancho = W - izq - der, alto = H - arriba - abajo;
+  const paso = ancho / Math.max(1, meses.length);
+  const anchoBarra = Math.min(30, paso * .5);
+  const cx = i => izq + i * paso + paso / 2;
+  const y = v => arriba + alto - (v / max) * alto;
+  const puntosLinea = meses.map((_, i) => `${cx(i)},${y(linea.valores[i] || 0)}`).join(' ');
+  const rejas = [0, .25, .5, .75, 1];
+
+  return html`<div class="panel grafico">
+    <div class="panel-cab"><h2>${titulo}</h2>${nota && html`<span class="mini">${nota}</span>`}</div>
+    <div class="panel-cuerpo">
+      ${!meses.length ? html`<div class="mini">Sin datos en el período.</div>` : html`
+      <svg viewBox=${`0 0 ${W} ${H}`} class="svg-grafico" role="img" aria-label=${titulo}
+        onMouseLeave=${() => setEncima(null)}>
+        ${rejas.map(f => html`<g>
+          <line x1=${izq} x2=${W - der} y1=${arriba + alto - f * alto} y2=${arriba + alto - f * alto}
+            stroke="var(--reja)" stroke-width="1" />
+          <text x=${izq - 5} y=${arriba + alto - f * alto + 3} text-anchor="end"
+            class="eje">${numAR(Math.round(max * f))}</text>
+        </g>`)}
+        ${meses.map((m, i) => {
+          const v = barras.valores[i] || 0;
+          const h = v / max * alto;
+          const x = cx(i) - anchoBarra / 2;
+          const yTop = arriba + alto - h;
+          return html`<rect key=${'b' + m} x=${x} y=${yTop} width=${anchoBarra} height=${h} fill=${SV[0]}
+            opacity=${encima === null || encima === i ? 1 : .35}>
+            <title>${m} · ${barras.rot}: ${fmt(v)}</title></rect>`;
+        })}
+        <polyline fill="none" stroke=${SV[1]} stroke-width="2.5" stroke-linejoin="round"
+          stroke-linecap="round" points=${puntosLinea} />
+        ${meses.map((m, i) => html`<circle key=${'c' + m} cx=${cx(i)} cy=${y(linea.valores[i] || 0)}
+          r=${encima === i ? 5.5 : 3.5} fill=${SV[1]} stroke="var(--papel)" stroke-width="1.5">
+          <title>${m} · ${linea.rot}: ${fmt(linea.valores[i] || 0)}</title></circle>`)}
+        ${meses.map((m, i) => html`<rect key=${'h' + m} x=${izq + i * paso} y=${arriba}
+          width=${paso} height=${alto} fill="transparent" onMouseEnter=${() => setEncima(i)} />`)}
+        ${meses.map((m, i) => html`<text key=${'t' + m} x=${cx(i)} y=${H - 8} text-anchor="middle"
+          class="eje">${String(m).slice(0, 3)}</text>`)}
+      </svg>
+      <div class="referencia">
+        <span class="ref"><span class="punto" style=${`background:${SV[0]}`}></span>
+          ${barras.rot} <b>${fmt(barras.valores.reduce((a, v) => a + v, 0))}</b></span>
+        <span class="ref"><span class="punto" style=${`background:${SV[1]}`}></span>
+          ${linea.rot} <b>${fmt(linea.valores.reduce((a, v) => a + v, 0))}</b></span>
+      </div>
+      <div class="pie-grafico">
+        ${encima !== null
+          ? html`<span><b>${meses[encima]}</b> · ${barras.rot}: ${fmt(barras.valores[encima] || 0)}
+              · ${linea.rot}: ${fmt(linea.valores[encima] || 0)}</span>`
+          : html`<span class="mini">Pasá el mouse por encima de un mes para ver el detalle.</span>`}
+      </div>`}
+    </div>
+  </div>`;
+}
+
+/* ---------------------------------------------------------------------
    Lo que más se repite en un texto escrito a mano
    Barras comunes, pero cada barra se puede tocar: abajo aparecen los
    trabajos donde se dijo eso, con la observación entera. Sin eso el
@@ -11886,7 +11996,8 @@ function Tablero() {
   const s = useS();
   const anios = useMemo(() => [...new Set(s.trabajos.map(t => String(t.fecha_visita || '').slice(0, 4))
     .filter(a => a.length === 4))].sort().reverse(), [s.trabajos]);
-  const [anio, setAnio] = useState(() => String(new Date().getFullYear()));
+  const [anio, setAnio] = useFiltroFijado('tablero.anio', () => String(new Date().getFullYear()));
+  const anioPorDefecto = String(new Date().getFullYear());
   /* Carga (Mateo) y el visualizador general entran al tablero con acceso
      completo -- incluidos los importes de facturación -- salvo el último
      apartado ("Cómo va la cobranza"), que queda sólo para el
@@ -12000,6 +12111,38 @@ function Tablero() {
     return series.filter(s => s.valores.some(v => v > 0));
   }, [delAnio, hastaMes]);
 
+  /* ---- instalaciones y garantías, mes a mes ----
+     A pedido de Augusto (22/12/2026): "Agregame un grafico con el numero
+     de instalaciones por mes y que tenga en el mismo el numero de
+     garantías realizadas en ese mes". Las instalaciones salen de la
+     tabla "instalaciones" (el registro de instalaciones en sí, un evento
+     por cada vez que se instaló o reinstaló un equipo -- no de
+     equipos.fecha_instalacion, que guarda una sola fecha por equipo y se
+     pisa si se reinstaló); las garantías son los mismos trabajos que ya
+     cuenta "garantias" más abajo (tipo_pedido que empieza con
+     "Garantía"), sólo que mes a mes en vez de un único número del año. */
+  const instalacionesDelAnio = useMemo(() => s.instalaciones.filter(r =>
+    String(r.fecha_instalacion || '').slice(0, 4) === anio), [s.instalaciones, anio]);
+
+  const instalacionesPorMes = useMemo(() => {
+    const arr = new Array(hastaMes).fill(0);
+    instalacionesDelAnio.forEach(r => {
+      const mes = Number(String(r.fecha_instalacion).slice(5, 7));
+      if (mes >= 1 && mes <= hastaMes) arr[mes - 1]++;
+    });
+    return arr;
+  }, [instalacionesDelAnio, hastaMes]);
+
+  const garantiasPorMes = useMemo(() => {
+    const arr = new Array(hastaMes).fill(0);
+    delAnio.forEach(t => {
+      if (!(t.tipo_pedido || '').startsWith('Garantía')) return;
+      const mes = Number(String(t.fecha_visita).slice(5, 7));
+      if (mes >= 1 && mes <= hastaMes) arr[mes - 1]++;
+    });
+    return arr;
+  }, [delAnio, hastaMes]);
+
   const facturado = delAnio.reduce((a, t) => a + (Number(t.precio_sin_iva) || 0), 0);
   const facturadoConIva = delAnio.reduce((a, t) => a + (Number(t.precio_sin_iva) || 0) * (1 + ivaDe(t) / 100), 0);
   const aCobrar = s.trabajos.filter(t => t.cobrado === 'NO')
@@ -12022,8 +12165,12 @@ function Tablero() {
       <div class="panel-cab">
         <h2>Tablero ${anio}</h2>
         <${Sel} valor=${anio} opts=${anios} vacio="Año" alCambiar=${v => setAnio(v || anio)} />
-        <span class="mini">Los importes son sin IVA, tal como se cargan en cada trabajo.</span>
-        <button class="btn sec chico" style="margin-left:auto" onClick=${() => window.print()}>Imprimir</button>
+        <span class="mini">Los importes son sin IVA, tal como se cargan en cada trabajo.
+          El año elegido queda fijo aunque cambies de módulo y vuelvas.</span>
+        <button class="btn sec chico" style="margin-left:auto" disabled=${anio === anioPorDefecto}
+          title="Volver el año al de por defecto (el actual)"
+          onClick=${() => restablecerFiltroFijado('tablero.anio')}>↺ Restablecer filtros</button>
+        <button class="btn sec chico" onClick=${() => window.print()}>Imprimir</button>
       </div>
     </div>
 
@@ -12073,6 +12220,11 @@ function Tablero() {
       <${ColumnasApiladas} titulo=${`De qué se compone cada mes — ${anio}`}
         nota="el mismo total de arriba, abierto por tipo de pedido"
         meses=${MESES.slice(0, hastaMes)} series=${composicion} />
+      <${BarrasConLinea} titulo=${`Instalaciones y garantías por mes — ${anio}`}
+        nota="instalaciones: equipos instalados ese mes (registro de instalaciones) · garantías: trabajos de tipo Garantía con fecha ese mes"
+        meses=${MESES.slice(0, hastaMes)}
+        barras=${{ rot: 'Instalaciones', valores: instalacionesPorMes }}
+        linea=${{ rot: 'Garantías', valores: garantiasPorMes }} />
     </section>
 
     <!-- ============ de qué se trata el trabajo ============ -->
@@ -12755,7 +12907,7 @@ function SoporteTecnico() {
   const s = useS();
   const [datos, setDatos] = useState(null);   // null = todavía cargando
   const [error, setError] = useState(null);
-  const [f, setF] = useState(FILTRO_LLAMADOS);
+  const [f, setF] = useFiltroFijado('soporte.filtro', FILTRO_LLAMADOS);
   const [orden, setOrden] = useState({ campo: 'numero', asc: false });
   const [abierto, setAbierto] = useState(null);           // {id} | {nuevo:true}
   const [generandoDesde, setGenerandoDesde] = useState(null);   // la fila del llamado que está generando su trabajo
