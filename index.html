@@ -934,6 +934,10 @@ legend{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--a
 .referencia .ref{display:flex;align-items:center;gap:5px;cursor:default}
 .referencia .punto{width:10px;height:10px;border-radius:3px;flex:0 0 auto}
 .referencia .punto-tend{width:14px;height:0;border-top:2px dashed currentColor;flex:0 0 auto}
+.referencia .ref.ref-clic{cursor:pointer;user-select:none;border-radius:4px;padding:2px 4px;margin:-2px -4px}
+.referencia .ref.ref-clic:hover{background:var(--reja)}
+.referencia .ref.ref-oculta{opacity:.42}
+.referencia .ref.ref-oculta .punto,.referencia .ref.ref-oculta .punto-tend{opacity:.6}
 
 /* mapa de calor */
 table.calor{border-collapse:separate;border-spacing:2px;font-size:11px}
@@ -1511,6 +1515,23 @@ function restablecerFiltroFijado(...claves) {
   const resto = { ...S.filtrosFijados };
   claves.forEach(c => delete resto[c]);
   set({ filtrosFijados: resto });
+}
+/* Ocultar/mostrar series de un gráfico tocando su referencia (la leyenda de
+   colores debajo), y que quede así puesto -- a pedido de Augusto
+   (22/12/2026): "si yo clickeo alguno de estos que quede el filtro puesto.
+   aplicar a todos los gráficos". Se apoya en useFiltroFijado, así que sigue
+   la misma regla ya conocida: se mantiene mientras se navega por la
+   aplicación en la misma sesión, y se reinicia (se vuelve a mostrar todo)
+   al recargar la página o cerrar sesión.
+   clave identifica a ESE gráfico puntual (para que ocultar una serie en un
+   gráfico no oculte la serie del mismo nombre en otro); rot identifica la
+   serie/parte puntual dentro de ese gráfico (el texto de su rótulo). */
+function useSeriesOcultas(clave) {
+  const [ocultas, fijarOcultas] = useFiltroFijado(`ocultas.${clave}`, () => []);
+  const estaOculta = rot => ocultas.includes(rot);
+  const alternar = rot => fijarOcultas(actual =>
+    actual.includes(rot) ? actual.filter(r => r !== rot) : [...actual, rot]);
+  return [estaOculta, alternar];
 }
 let idToast = 0;
 function toast(texto, tipo = '') {
@@ -7703,7 +7724,7 @@ function SituacionCasos({ trabajos, verMontos, periodo }) {
     <div class="panel-cab"><h2>En qué anda cada caso</h2>
       <span class="mini">${periodo}${' '}· cada trabajo cuenta una sola vez</span></div>
     <div class="panel-cuerpo">
-      <${Apilada} titulo="" fijo=${true}
+      <${Apilada} titulo="" fijo=${true} clave="cobranza.situacion"
         tonos=${SITUACIONES.map(k => TONO[k])}
         datos=${SITUACIONES.map(k => [k, cuentas.get(k).casos])} />
       <div class="casos">
@@ -10915,6 +10936,7 @@ function TableroControles({ filas: todas, alAbrir }) {
           style="margin-top:10px">
         ${periodos.map(p => html`<${ColumnasConPromedio} key=${p.corto}
           titulo=${titulo} nota=${p.rot} decimales=${decimales}
+          clave=${`controles.inspectores.${titulo}.${p.corto}`}
           categorias=${grupos}
           series=${series.map(([rot, campo, tonoSerie]) => ({
             rot, tono: tonoSerie, valores: grupos.map(g => (p.r.filas.find(x => x.grupo === g) || {})[campo] ?? null),
@@ -10963,12 +10985,13 @@ function TableroControles({ filas: todas, alAbrir }) {
       <div class="rejilla-graficos" style="margin-top:10px">
         <${ColumnasConPromedio} titulo="Días del primer control a la liberación, por mes"
           nota="mes de la fecha de liberación" decimales=${1}
+          clave="controles.diasControlLiberacionMes"
           categorias=${meses.map(m => m.rot)}
           series=${[{ rot: 'Promedio del mes', valores: meses.map(m => m.prom),
             prom: tramo(filas, 'dCtrlLib').prom }]} />
         <${ColumnasConPromedio} titulo="Equipos liberados por mes"
           nota="el promedio no cuenta el mes en curso, que todavía no terminó"
-          decimales=${0} tono=${2}
+          decimales=${0} tono=${2} clave="controles.equiposLiberadosMes"
           categorias=${meses.map(m => m.rot)}
           series=${[{ rot: 'Equipos liberados', valores: meses.map(m => m.n),
             prom: promedio(meses.filter(m => m.mes < mesActual).map(m => m.n)) }]} />
@@ -10979,6 +11002,7 @@ function TableroControles({ filas: todas, alAbrir }) {
     <section class="sector s4">
       <h3 class="rot-sector">Cumplimiento de la fecha de compromiso</h3>
       <${Apilada} titulo="Estado de cada control" nota="todas las filas de la planificación"
+        clave="controles.cumplimiento"
         datos=${cumplimiento} fijo=${true} tonos=${cumplimiento.map(([e]) => TONO_ESTADO[e])} />
     </section>
 
@@ -11038,14 +11062,16 @@ function TablaInspectores({ titulo, r }) {
    en el color del texto (el valor va sobre una pastilla clara para que
    se lea encima de cualquier tono) y detalle al pasar el mouse.
    --------------------------------------------------------------------- */
-function ColumnasConPromedio({ titulo, nota, categorias, series, decimales = 0, tono = 1 }) {
+function ColumnasConPromedio({ titulo, nota, categorias, series, decimales = 0, tono = 1, clave }) {
   const [encima, setEncima] = useState(null);
+  const [estaOculta, alternarOculta] = useSeriesOcultas(`colprom.${clave || titulo}`);
   const fmt = v => (v === null || v === undefined ? '—'
     : Number(v).toLocaleString('es-AR', { minimumFractionDigits: decimales, maximumFractionDigits: decimales }));
   /* cada serie puede pedir su tono, para que la misma cosa tenga el mismo
      color en todos los gráficos ("instalados" siempre del mismo color) */
   const color = i => SV[((series[i] && series[i].tono) || (tono + i)) - 1];
-  const vals = series.flatMap(s => [...s.valores, s.prom]).filter(v => v !== null && v !== undefined);
+  const seriesVisibles = series.filter(s => !estaOculta(s.rot));
+  const vals = seriesVisibles.flatMap(s => [...s.valores, s.prom]).filter(v => v !== null && v !== undefined);
   /* el tope del eje redondeado a un número cómodo de leer: 5, 10, 25, 50… */
   const paso = (() => {
     const bruto = Math.max(1, ...vals) / 4;
@@ -11055,18 +11081,22 @@ function ColumnasConPromedio({ titulo, nota, categorias, series, decimales = 0, 
   const max = Math.ceil(Math.max(1, ...vals) * 1.04 / paso) * paso;
   const W = 560, H = 220, izq = 30, der = 64, arriba = 12, abajo = 30;
   const ancho = W - izq - der, alto = H - arriba - abajo;
+  /* el ancho de cada barra se calcula sobre TODAS las series (ocultas
+     incluidas), para que el resto no se corra de lugar cuando se oculta una */
   const n = Math.max(1, categorias.length), k = Math.max(1, series.length);
   const grupoW = ancho / n, hueco = grupoW * 0.18, barW = (grupoW - hueco * 2) / k;
   const y = v => arriba + alto - (Math.max(0, v) / max) * alto;
   const rejas = Array.from({ length: Math.round(max / paso) + 1 }, (_, i) => i * paso);
-  const hayDatos = series.some(s => s.valores.some(v => v));
+  const hayDatos = seriesVisibles.some(s => s.valores.some(v => v));
   /* la pastilla del valor no puede ser más ancha que la barra más un poco,
      si no se pisan entre barras vecinas */
   const pastilla = Math.max(18, Math.min(34, barW + 4));
   /* Los rótulos "Prom." van a la derecha, a la altura de su línea. Si dos
-     promedios quedan cerca se separan lo justo para que no se pisen. */
+     promedios quedan cerca se separan lo justo para que no se pisen.
+     Una serie oculta no suma rótulo. */
   const rotulosProm = (() => {
-    const l = series.map((s, j) => ({ j, y: s.prom === null || s.prom === undefined ? null : y(s.prom) + 4 }))
+    const l = series.map((s, j) => ({ j, y: (s.prom === null || s.prom === undefined || estaOculta(s.rot))
+      ? null : y(s.prom) + 4 }))
       .filter(r => r.y !== null).sort((a, b) => a.y - b.y);
     for (let i = 1; i < l.length; i++) if (l[i].y - l[i - 1].y < 12) l[i].y = l[i - 1].y + 12;
     return new Map(l.map(r => [r.j, r.y]));
@@ -11083,6 +11113,7 @@ function ColumnasConPromedio({ titulo, nota, categorias, series, decimales = 0, 
         ${rejas.map(v => html`<text x=${izq - 4} y=${y(v) + 3} text-anchor="end" class="eje">
           ${Number(v).toLocaleString('es-AR', { maximumFractionDigits: 1 })}</text>`)}
         ${categorias.map((c, i) => series.map((s, j) => {
+          if (estaOculta(s.rot)) return null;
           const v = s.valores[i];
           if (v === null || v === undefined) return null;
           const x = izq + i * grupoW + hueco + j * barW;
@@ -11100,7 +11131,7 @@ function ColumnasConPromedio({ titulo, nota, categorias, series, decimales = 0, 
             </g>`}
           </g>`;
         }))}
-        ${series.map((s, j) => s.prom !== null && s.prom !== undefined && html`<g key=${'p' + j}
+        ${series.map((s, j) => !estaOculta(s.rot) && s.prom !== null && s.prom !== undefined && html`<g key=${'p' + j}
             class="linea-promedio">
           <line x1=${izq} x2=${W - der + 4} y1=${y(s.prom)} y2=${y(s.prom)}
             stroke=${color(j)} stroke-width="1.6" stroke-dasharray="6 4" />
@@ -11114,14 +11145,17 @@ function ColumnasConPromedio({ titulo, nota, categorias, series, decimales = 0, 
             ? String(c).slice(0, 13) + '…' : c}</text>`)}
       </svg>
       <div class="referencia">
-        ${series.map((s, j) => html`<span class="ref" key=${s.rot}>
+        ${series.map((s, j) => html`<span key=${s.rot}
+            class=${'ref ref-clic' + (estaOculta(s.rot) ? ' ref-oculta' : '')}
+            title=${estaOculta(s.rot) ? `Tocá para volver a mostrar "${s.rot}"` : `Tocá para ocultar "${s.rot}"`}
+            onClick=${() => alternarOculta(s.rot)}>
           <span class="punto" style=${`background:${color(j)}`}></span>${s.rot}
           <span class="mini">· promedio <b>${fmt(s.prom)}</b></span></span>`)}
         <span class="ref mini"><span class="raya-promedio"></span> línea de promedio</span>
       </div>
       <div class="pie-grafico">
         ${encima !== null
-          ? html`<span><b>${categorias[encima]}</b> · ${series.map(s => `${s.rot}: ${fmt(s.valores[encima])}`).join(' · ')}</span>`
+          ? html`<span><b>${categorias[encima]}</b> · ${seriesVisibles.map(s => `${s.rot}: ${fmt(s.valores[encima])}`).join(' · ')}</span>`
           : html`<span class="mini">Pasá el mouse por encima para ver el detalle.</span>`}
       </div>`}
     </div>
@@ -11342,10 +11376,10 @@ function Barras({ titulo, datos, formato, nota, tono = 1, tope = 12 }) {
    "Otros": sirve cuando cada parte es una situación con nombre propio y tiene
    que estar siempre en el mismo lugar y del mismo color.
    tonos permite elegir qué color le toca a cada parte (null = gris). */
-function Apilada({ titulo, nota, datos, tope = 4, formato, fijo = false, tonos }) {
+function Apilada({ titulo, nota, datos, tope = 4, formato, fijo = false, tonos, clave }) {
   const fmt = formato || numAR;
   const [encima, setEncima] = useState(null);
-  const total = datos.reduce((a, d) => a + d[1], 0) || 1;
+  const [estaOculta, alternarOculta] = useSeriesOcultas(`apilada.${clave || titulo}`);
   const orden = fijo ? [...datos] : [...datos].sort((a, b) => b[1] - a[1]);
   const principales = fijo ? orden : orden.slice(0, tope);
   const resto = fijo ? 0 : orden.slice(tope).reduce((a, d) => a + d[1], 0);
@@ -11354,6 +11388,11 @@ function Apilada({ titulo, nota, datos, tope = 4, formato, fijo = false, tonos }
     if (tonos) return tonos[i] === null || tonos[i] === undefined ? 'var(--suave)' : SV[tonos[i]];
     return i < 5 ? SV[i] : 'var(--suave)';
   };
+  /* el total y el ancho de cada tramo se calculan sólo sobre lo visible --
+     tocar una parte en la referencia para ocultarla la saca del reparto,
+     como un filtro de verdad, no sólo un tachado visual. */
+  const total = partes.reduce((a, [rot, val]) => estaOculta(rot) ? a : a + val, 0) || 1;
+  const hayVisibles = partes.some(([rot]) => !estaOculta(rot));
 
   /* sin título se dibuja pelada, para meterla adentro de otro recuadro */
   return html`<div class=${'grafico' + (titulo ? ' panel' : ' suelta')}>
@@ -11362,19 +11401,24 @@ function Apilada({ titulo, nota, datos, tope = 4, formato, fijo = false, tonos }
     <div class=${titulo ? 'panel-cuerpo' : ''}>
       ${!datos.length ? html`<div class="mini">Sin datos en el período.</div>` : html`
       <div class="apilada" onMouseLeave=${() => setEncima(null)}>
-        ${partes.map(([rot, val], i) => html`<span class="tramo"
+        ${partes.map(([rot, val], i) => !estaOculta(rot) && html`<span class="tramo"
           key=${rot}
           title=${`${rot}: ${fmt(val)} (${Math.round(val / total * 100)}%)`}
           onMouseEnter=${() => setEncima(i)}
           style=${`width:${val / total * 100}%;background:${color(i)};
                    opacity:${encima === null || encima === i ? 1 : .45}`}></span>`)}
       </div>
+      ${!hayVisibles && html`<div class="mini" style="margin-top:4px">
+        Ocultaste todas las partes -- tocá alguna de abajo para volver a mostrarla.</div>`}
       <div class="referencia">
-        ${partes.map(([rot, val], i) => html`<span class="ref" key=${rot}
-            onMouseEnter=${() => setEncima(i)} onMouseLeave=${() => setEncima(null)}>
+        ${partes.map(([rot, val], i) => html`<span key=${rot}
+            class=${'ref ref-clic' + (estaOculta(rot) ? ' ref-oculta' : '')}
+            title=${estaOculta(rot) ? `Tocá para volver a mostrar "${rot}"` : `Tocá para ocultar "${rot}"`}
+            onClick=${() => alternarOculta(rot)}
+            onMouseEnter=${() => !estaOculta(rot) && setEncima(i)} onMouseLeave=${() => setEncima(null)}>
           <span class="punto" style=${`background:${color(i)}`}></span>
           ${rot} <b>${fmt(val)}</b>
-          <span class="mini">${Math.round(val / total * 100)}%</span>
+          <span class="mini">${estaOculta(rot) ? 'oculto' : Math.round(val / total * 100) + '%'}</span>
         </span>`)}
       </div>`}
     </div>
@@ -11509,10 +11553,14 @@ function MapaPais({ titulo, nota, valor, sueltas = [] }) {
    La línea de arriba dice cuántos trabajos hubo cada mes; ésta dice de
    qué estaban hechos, sin taparla ni competir con ella.
    --------------------------------------------------------------------- */
-function ColumnasApiladas({ titulo, nota, meses, series, formato }) {
+function ColumnasApiladas({ titulo, nota, meses, series, formato, clave }) {
   const [encima, setEncima] = useState(null);
+  const [estaOculta, alternarOculta] = useSeriesOcultas(`columnas.${clave || titulo}`);
   const fmt = formato || numAR;
-  const totales = meses.map((_, i) => series.reduce((a, s) => a + (s.valores[i] || 0), 0));
+  /* k es siempre el índice dentro de TODAS las series (no sólo las
+     visibles), para que el color de cada una no cambie al ocultar otra. */
+  const visibles = series.map((s, k) => ({ ...s, k })).filter(s => !estaOculta(s.rot));
+  const totales = meses.map((_, i) => visibles.reduce((a, s) => a + (s.valores[i] || 0), 0));
   const max = Math.max(1, ...totales);
   const W = 700, H = 210, izq = 30, der = 8, arriba = 10, abajo = 26;
   const ancho = W - izq - der, alto = H - arriba - abajo;
@@ -11536,7 +11584,8 @@ function ColumnasApiladas({ titulo, nota, meses, series, formato }) {
           const x = izq + i * paso + (paso - barra) / 2;
           let acumulado = 0;
           return html`<g key=${m}>
-            ${series.map((s, k) => {
+            ${visibles.map(s => {
+              const k = s.k;
               const v = s.valores[i] || 0;
               if (!v) return null;
               const h = v / max * alto;
@@ -11559,9 +11608,14 @@ function ColumnasApiladas({ titulo, nota, meses, series, formato }) {
           </g>`;
         })}
       </svg>
+      ${!visibles.length && html`<div class="mini" style="margin-top:4px">
+        Ocultaste todas las series -- tocá alguna de la referencia para volver a mostrarla.</div>`}
       <div class="referencia">
-        ${series.map((s, k) => html`<span class="ref" key=${s.rot}
-            onMouseEnter=${() => setEncima(k)} onMouseLeave=${() => setEncima(null)}>
+        ${series.map((s, k) => html`<span key=${s.rot}
+            class=${'ref ref-clic' + (estaOculta(s.rot) ? ' ref-oculta' : '')}
+            title=${estaOculta(s.rot) ? `Tocá para volver a mostrar "${s.rot}"` : `Tocá para ocultar "${s.rot}"`}
+            onClick=${() => alternarOculta(s.rot)}
+            onMouseEnter=${() => !estaOculta(s.rot) && setEncima(k)} onMouseLeave=${() => setEncima(null)}>
           <span class="punto" style=${`background:${SV[k % 5]}`}></span>
           ${s.rot} <b>${fmt(s.valores.reduce((a, v) => a + v, 0))}</b>
         </span>`)}
@@ -11599,10 +11653,13 @@ function tendenciaLineal(valores) {
   return valores.map((_, i) => ordenada + pendiente * i);
 }
 
-function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
+function BarrasConLinea({ titulo, nota, meses, barras, linea, formato, clave }) {
   const [encima, setEncima] = useState(null);
+  const [estaOculta, alternarOculta] = useSeriesOcultas(`barraslinea.${clave || titulo}`);
   const fmt = formato || numAR;
-  const max = Math.max(1, ...barras.valores, ...linea.valores);
+  const claveTendBarras = 'tend:' + barras.rot, claveTendLinea = 'tend:' + linea.rot;
+  const verBarras = !estaOculta(barras.rot), verLinea = !estaOculta(linea.rot);
+  const max = Math.max(1, ...(verBarras ? barras.valores : []), ...(verLinea ? linea.valores : []));
   const W = 700, H = 210, izq = 30, der = 8, arriba = 10, abajo = 26;
   const ancho = W - izq - der, alto = H - arriba - abajo;
   const paso = ancho / Math.max(1, meses.length);
@@ -11615,8 +11672,10 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
   const puntosLinea = meses.map((_, i) => `${cx(i)},${y(linea.valores[i] || 0)}`).join(' ');
   const tendBarras = tendenciaLineal(barras.valores);
   const tendLinea = tendenciaLineal(linea.valores);
-  const puntosTendBarras = tendBarras && meses.map((_, i) => `${cx(i)},${y(tendBarras[i])}`).join(' ');
-  const puntosTendLinea = tendLinea && meses.map((_, i) => `${cx(i)},${y(tendLinea[i])}`).join(' ');
+  const puntosTendBarras = tendBarras && !estaOculta(claveTendBarras)
+    && meses.map((_, i) => `${cx(i)},${y(tendBarras[i])}`).join(' ');
+  const puntosTendLinea = tendLinea && !estaOculta(claveTendLinea)
+    && meses.map((_, i) => `${cx(i)},${y(tendLinea[i])}`).join(' ');
   const rejas = [0, .25, .5, .75, 1];
 
   return html`<div class="panel grafico">
@@ -11631,7 +11690,7 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
           <text x=${izq - 5} y=${arriba + alto - f * alto + 3} text-anchor="end"
             class="eje">${numAR(Math.round(max * f))}</text>
         </g>`)}
-        ${meses.map((m, i) => {
+        ${verBarras && meses.map((m, i) => {
           const v = barras.valores[i] || 0;
           const h = v / max * alto;
           const x = cx(i) - anchoBarra / 2;
@@ -11640,9 +11699,9 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
             opacity=${encima === null || encima === i ? 1 : .35}>
             <title>${m} · ${barras.rot}: ${fmt(v)}</title></rect>`;
         })}
-        <polyline fill="none" stroke=${SV[1]} stroke-width="2.5" stroke-linejoin="round"
-          stroke-linecap="round" points=${puntosLinea} />
-        ${meses.map((m, i) => html`<circle key=${'c' + m} cx=${cx(i)} cy=${y(linea.valores[i] || 0)}
+        ${verLinea && html`<polyline fill="none" stroke=${SV[1]} stroke-width="2.5" stroke-linejoin="round"
+          stroke-linecap="round" points=${puntosLinea} />`}
+        ${verLinea && meses.map((m, i) => html`<circle key=${'c' + m} cx=${cx(i)} cy=${y(linea.valores[i] || 0)}
           r=${encima === i ? 5.5 : 3.5} fill=${SV[1]} stroke="var(--papel)" stroke-width="1.5">
           <title>${m} · ${linea.rot}: ${fmt(linea.valores[i] || 0)}</title></circle>`)}
         ${puntosTendBarras && html`<polyline fill="none" stroke=${SV[0]} stroke-width="1.75"
@@ -11656,22 +11715,37 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
         ${meses.map((m, i) => html`<text key=${'t' + m} x=${cx(i)} y=${H - 8} text-anchor="middle"
           class="eje">${String(m).slice(0, 3)}</text>`)}
       </svg>
+      ${!verBarras && !verLinea && html`<div class="mini" style="margin-top:4px">
+        Ocultaste las dos series -- tocá alguna de la referencia para volver a mostrarla.</div>`}
       <div class="referencia">
-        <span class="ref"><span class="punto" style=${`background:${SV[0]}`}></span>
+        <span class=${'ref ref-clic' + (verBarras ? '' : ' ref-oculta')}
+          title=${verBarras ? `Tocá para ocultar "${barras.rot}"` : `Tocá para volver a mostrar "${barras.rot}"`}
+          onClick=${() => alternarOculta(barras.rot)}>
+          <span class="punto" style=${`background:${SV[0]}`}></span>
           ${barras.rot} <b>${fmt(barras.valores.reduce((a, v) => a + v, 0))}</b></span>
-        <span class="ref"><span class="punto" style=${`background:${SV[1]}`}></span>
+        <span class=${'ref ref-clic' + (verLinea ? '' : ' ref-oculta')}
+          title=${verLinea ? `Tocá para ocultar "${linea.rot}"` : `Tocá para volver a mostrar "${linea.rot}"`}
+          onClick=${() => alternarOculta(linea.rot)}>
+          <span class="punto" style=${`background:${SV[1]}`}></span>
           ${linea.rot} <b>${fmt(linea.valores.reduce((a, v) => a + v, 0))}</b></span>
-        ${puntosTendBarras && html`<span class="ref">
+        ${tendBarras && html`<span class=${'ref ref-clic' + (puntosTendBarras ? '' : ' ref-oculta')}
+          title=${puntosTendBarras ? `Tocá para ocultar la tendencia de "${barras.rot}"`
+            : `Tocá para volver a mostrar la tendencia de "${barras.rot}"`}
+          onClick=${() => alternarOculta(claveTendBarras)}>
           <span class="punto-tend" style=${`color:${SV[0]}`}></span>
           Tendencia de ${barras.rot}</span>`}
-        ${puntosTendLinea && html`<span class="ref">
+        ${tendLinea && html`<span class=${'ref ref-clic' + (puntosTendLinea ? '' : ' ref-oculta')}
+          title=${puntosTendLinea ? `Tocá para ocultar la tendencia de "${linea.rot}"`
+            : `Tocá para volver a mostrar la tendencia de "${linea.rot}"`}
+          onClick=${() => alternarOculta(claveTendLinea)}>
           <span class="punto-tend" style=${`color:${SV[1]}`}></span>
           Tendencia de ${linea.rot}</span>`}
       </div>
       <div class="pie-grafico">
         ${encima !== null
-          ? html`<span><b>${meses[encima]}</b> · ${barras.rot}: ${fmt(barras.valores[encima] || 0)}
-              · ${linea.rot}: ${fmt(linea.valores[encima] || 0)}</span>`
+          ? html`<span><b>${meses[encima]}</b>${verBarras
+                ? ` · ${barras.rot}: ${fmt(barras.valores[encima] || 0)}` : ''}${verLinea
+                ? ` · ${linea.rot}: ${fmt(linea.valores[encima] || 0)}` : ''}</span>`
           : html`<span class="mini">Pasá el mouse por encima de un mes para ver el detalle.${
               (puntosTendBarras || puntosTendLinea) ? ' Las líneas punteadas muestran la tendencia de cada serie.' : ''
             }</span>`}
@@ -12265,10 +12339,11 @@ function Tablero() {
           formato=${v => plata(v)} nota="sin IVA" enCurso=${anio === hoyISO().slice(0, 4)} />
       </div>
       <${ColumnasApiladas} titulo=${`De qué se compone cada mes — ${anio}`}
-        nota="el mismo total de arriba, abierto por tipo de pedido"
+        nota="el mismo total de arriba, abierto por tipo de pedido" clave="tablero.composicion"
         meses=${MESES.slice(0, hastaMes)} series=${composicion} />
       <${BarrasConLinea} titulo=${`Instalaciones y garantías por mes — ${anio}`}
         nota="instalaciones: equipos instalados ese mes (registro de instalaciones) · garantías: trabajos de tipo Garantía con fecha ese mes"
+        clave="tablero.instalacionesGarantias"
         meses=${MESES.slice(0, hastaMes)}
         barras=${{ rot: 'Instalaciones', valores: instalacionesPorMes }}
         linea=${{ rot: 'Garantías', valores: garantiasPorMes }} />
@@ -12279,9 +12354,9 @@ function Tablero() {
       <h3 class="rot-sector">De qué se trata el trabajo</h3>
       <div class="rejilla-graficos">
         <${Apilada} titulo="Tipo de pedido" datos=${cuenta(delAnio, t => t.tipo_pedido)}
-          nota="cómo se reparte el año" />
+          nota="cómo se reparte el año" clave="tablero.tipoPedido" />
         <${Apilada} titulo="Tipo de servicio" datos=${cuenta(delAnio, t => t.tipo_servicio)}
-          nota="cómo se reparte el año" />
+          nota="cómo se reparte el año" clave="tablero.tipoServicio" />
       </div>
       <${Barras} tono=${2} titulo="Equipos con más atenciones" datos=${porEquipo} tope=${10}
         nota="sirve para detectar equipos problemáticos" />
@@ -12336,6 +12411,7 @@ function Tablero() {
     ${verCobranza && html`<section class="sector s5">
       <h3 class="rot-sector">Cómo va la cobranza</h3>
       <${Apilada} titulo="Situación de cobro" nota="todos los años, sobre lo que tiene precio cargado"
+        clave="tablero.situacionCobro"
         datos=${cobranza.map(c => [c.estado, c.monto])} tope=${5} formato=${v => plata(v)} />
       <div class="panel grafico">
         <div class="panel-cab"><h2>El detalle</h2></div>
