@@ -933,6 +933,7 @@ legend{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--a
 .referencia{display:flex;flex-wrap:wrap;gap:5px 16px;margin-top:9px;font-size:12px}
 .referencia .ref{display:flex;align-items:center;gap:5px;cursor:default}
 .referencia .punto{width:10px;height:10px;border-radius:3px;flex:0 0 auto}
+.referencia .punto-tend{width:14px;height:0;border-top:2px dashed currentColor;flex:0 0 auto}
 
 /* mapa de calor */
 table.calor{border-collapse:separate;border-spacing:2px;font-size:11px}
@@ -11579,6 +11580,25 @@ function ColumnasApiladas({ titulo, nota, meses, series, formato }) {
    eje de meses, para poder mirar las dos una al lado de la otra mes a
    mes sin que una "tape" a la otra como pasaría apilándolas.
    --------------------------------------------------------------------- */
+/* Tendencia lineal (mínimos cuadrados) de una serie mensual: devuelve un
+   valor "esperado" por cada mes según la recta que mejor ajusta los datos
+   reales, o null si hay menos de dos meses (no alcanza para trazar una
+   recta). Se usa para dibujar la línea punteada de tendencia en
+   BarrasConLinea, a pedido de Augusto (22/12/2026): "agregame una linea
+   de tendencias en ese gráfico, tanto de instalaciones como de
+   garantías". */
+function tendenciaLineal(valores) {
+  const n = valores.length;
+  if (n < 2) return null;
+  let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+  valores.forEach((v, i) => { sumX += i; sumY += v; sumXY += i * v; sumXX += i * i; });
+  const denominador = n * sumXX - sumX * sumX;
+  if (!denominador) return null;
+  const pendiente = (n * sumXY - sumX * sumY) / denominador;
+  const ordenada = (sumY - pendiente * sumX) / n;
+  return valores.map((_, i) => ordenada + pendiente * i);
+}
+
 function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
   const [encima, setEncima] = useState(null);
   const fmt = formato || numAR;
@@ -11588,8 +11608,15 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
   const paso = ancho / Math.max(1, meses.length);
   const anchoBarra = Math.min(30, paso * .5);
   const cx = i => izq + i * paso + paso / 2;
-  const y = v => arriba + alto - (v / max) * alto;
+  // la tendencia puede salirse por poco del rango de los datos reales (al
+  // principio o al final de una serie con pendiente marcada); se recorta
+  // al alto del gráfico para que la punteada no se dibuje fuera del SVG.
+  const y = v => arriba + alto - (Math.max(0, Math.min(max, v)) / max) * alto;
   const puntosLinea = meses.map((_, i) => `${cx(i)},${y(linea.valores[i] || 0)}`).join(' ');
+  const tendBarras = tendenciaLineal(barras.valores);
+  const tendLinea = tendenciaLineal(linea.valores);
+  const puntosTendBarras = tendBarras && meses.map((_, i) => `${cx(i)},${y(tendBarras[i])}`).join(' ');
+  const puntosTendLinea = tendLinea && meses.map((_, i) => `${cx(i)},${y(tendLinea[i])}`).join(' ');
   const rejas = [0, .25, .5, .75, 1];
 
   return html`<div class="panel grafico">
@@ -11618,6 +11645,12 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
         ${meses.map((m, i) => html`<circle key=${'c' + m} cx=${cx(i)} cy=${y(linea.valores[i] || 0)}
           r=${encima === i ? 5.5 : 3.5} fill=${SV[1]} stroke="var(--papel)" stroke-width="1.5">
           <title>${m} · ${linea.rot}: ${fmt(linea.valores[i] || 0)}</title></circle>`)}
+        ${puntosTendBarras && html`<polyline fill="none" stroke=${SV[0]} stroke-width="1.75"
+          stroke-dasharray="6 4" opacity=".8" points=${puntosTendBarras}>
+          <title>Tendencia de ${barras.rot}</title></polyline>`}
+        ${puntosTendLinea && html`<polyline fill="none" stroke=${SV[1]} stroke-width="1.75"
+          stroke-dasharray="6 4" opacity=".8" points=${puntosTendLinea}>
+          <title>Tendencia de ${linea.rot}</title></polyline>`}
         ${meses.map((m, i) => html`<rect key=${'h' + m} x=${izq + i * paso} y=${arriba}
           width=${paso} height=${alto} fill="transparent" onMouseEnter=${() => setEncima(i)} />`)}
         ${meses.map((m, i) => html`<text key=${'t' + m} x=${cx(i)} y=${H - 8} text-anchor="middle"
@@ -11628,12 +11661,20 @@ function BarrasConLinea({ titulo, nota, meses, barras, linea, formato }) {
           ${barras.rot} <b>${fmt(barras.valores.reduce((a, v) => a + v, 0))}</b></span>
         <span class="ref"><span class="punto" style=${`background:${SV[1]}`}></span>
           ${linea.rot} <b>${fmt(linea.valores.reduce((a, v) => a + v, 0))}</b></span>
+        ${puntosTendBarras && html`<span class="ref">
+          <span class="punto-tend" style=${`color:${SV[0]}`}></span>
+          Tendencia de ${barras.rot}</span>`}
+        ${puntosTendLinea && html`<span class="ref">
+          <span class="punto-tend" style=${`color:${SV[1]}`}></span>
+          Tendencia de ${linea.rot}</span>`}
       </div>
       <div class="pie-grafico">
         ${encima !== null
           ? html`<span><b>${meses[encima]}</b> · ${barras.rot}: ${fmt(barras.valores[encima] || 0)}
               · ${linea.rot}: ${fmt(linea.valores[encima] || 0)}</span>`
-          : html`<span class="mini">Pasá el mouse por encima de un mes para ver el detalle.</span>`}
+          : html`<span class="mini">Pasá el mouse por encima de un mes para ver el detalle.${
+              (puntosTendBarras || puntosTendLinea) ? ' Las líneas punteadas muestran la tendencia de cada serie.' : ''
+            }</span>`}
       </div>`}
     </div>
   </div>`;
