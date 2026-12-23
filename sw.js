@@ -9,7 +9,7 @@
    Regla importante: NUNCA guarda copias de las consultas a la base.
    Sólo toca lo que vive en este mismo sitio.
    ===================================================================== */
-const VERSION = '8b8c42d71499';
+const VERSION = '6da97d7869ea';
 const CACHE = 'ensa-service-' + VERSION;
 const BASICOS = [
   './',
